@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Birdie</title>
+    <link rel="stylesheet" href="./src/style.css">
+  </head>
+  <body>
+    <div id="ui">
+      <div id="score">Level: 1<br>Stars: 0 / 1</div>
+      <div id="game-over" class="hidden">
+        <h1>GAME OVER</h1>
+        <p>Press Space to Restart</p>
+      </div>
+      <div id="win" class="hidden">
+        <h1>LEVEL COMPLETE!</h1>
+        <p>Starting next level...</p>
+      </div>
+      <div id="leaderboard" class="hidden">
+        <h2>TOP 10 HIGHSCORES</h2>
+        <ol id="leaderboard-list"></ol>
+        <div id="name-input-container" class="hidden">
+          <p>You made the top 10! Enter your name:</p>
+          <input type="text" id="player-name" maxlength="15" placeholder="Your name">
+          <button id="submit-name">Submit</button>
+        </div>
+        <button id="close-leaderboard">Close</button>
+      </div>
+      <button id="show-leaderboard">🏆</button>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
