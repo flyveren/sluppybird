@@ -10,7 +10,7 @@ const FORWARD_SPEED_BOOST = 0.6;
 const MAX_SPEED = 0.6;
 const DRAG = 0.98;
 const TURN_SPEED = 0.05;
-const STAR_COUNT = 200; // More stars
+const STAR_COUNT = 150; // Reduced for better performance
 
 let score = 0;
 let currentLevel = 1;
@@ -25,6 +25,8 @@ let trees = []; // Track trees for spacing
 let bushes = []; // Track bushes for spacing
 let windmills = []; // Track windmills for collision
 let planes = []; // Track planes for collision
+let planeSounds = new Map(); // Map of plane mesh -> {oscillators, gainNodes}
+let windmillSounds = new Map(); // Map of windmill mesh -> {oscillators, gainNodes}
 let clouds = []; // Track clouds for repositioning
 let nests = []; // Track nests on houses
 let homeNest = null; // Starting nest position
@@ -40,6 +42,26 @@ let audioContext = null;
 function initAudio() {
     if (!audioContext) {
         audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        
+        // Create sounds for existing planes if they were created before audio was initialized
+        planes.forEach(plane => {
+            if (!planeSounds.has(plane.mesh)) {
+                const soundData = createPlaneSound(plane);
+                if (soundData) {
+                    planeSounds.set(plane.mesh, soundData);
+                }
+            }
+        });
+        
+        // Create sounds for existing windmills if they were created before audio was initialized
+        windmills.forEach(windmill => {
+            if (!windmillSounds.has(windmill.mesh)) {
+                const soundData = createWindmillSound(windmill);
+                if (soundData) {
+                    windmillSounds.set(windmill.mesh, soundData);
+                }
+            }
+        });
     }
     if (audioContext.state === 'suspended') {
         audioContext.resume();
@@ -88,6 +110,174 @@ function playLevelCompleteSound() {
         
         oscillator.start(audioContext.currentTime + i * 0.15);
         oscillator.stop(audioContext.currentTime + i * 0.15 + 0.5);
+    });
+}
+
+function createPlaneSound(plane) {
+    if (!audioContext) return null;
+    
+    // Create multiple oscillators for a richer engine sound
+    const oscillators = [];
+    const gainNodes = [];
+    const masterGain = audioContext.createGain();
+    masterGain.connect(audioContext.destination);
+    masterGain.gain.setValueAtTime(0, audioContext.currentTime);
+    
+    // Base engine frequencies (low rumble)
+    const baseFreqs = [80, 120, 160]; // Multiple harmonics for engine sound
+    
+    baseFreqs.forEach((freq, i) => {
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        
+        osc.connect(gain);
+        gain.connect(masterGain);
+        
+        osc.type = 'sawtooth'; // Sawtooth for more engine-like sound
+        osc.frequency.setValueAtTime(freq, audioContext.currentTime);
+        
+        // Add slight variation to each oscillator
+        const variation = (Math.random() - 0.5) * 5;
+        osc.frequency.setValueAtTime(freq + variation, audioContext.currentTime);
+        
+        // Different volumes for each harmonic
+        gain.gain.setValueAtTime(0.1 / (i + 1), audioContext.currentTime);
+        
+        osc.start();
+        oscillators.push(osc);
+        gainNodes.push(gain);
+    });
+    
+    return {
+        oscillators: oscillators,
+        gainNodes: gainNodes,
+        masterGain: masterGain
+    };
+}
+
+function updatePlaneSound(plane, soundData) {
+    if (!audioContext || !soundData) return;
+    
+    // Calculate distance from bird to plane
+    const dx = plane.mesh.position.x - birdGroup.position.x;
+    const dy = plane.mesh.position.y - birdGroup.position.y;
+    const dz = plane.mesh.position.z - birdGroup.position.z;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    
+    // Max hearing distance - increased so planes can be heard from farther away
+    const maxDistance = 300;
+    const minDistance = 20;
+    
+    if (distance > maxDistance) {
+        // Too far, mute the sound
+        soundData.masterGain.gain.setValueAtTime(0, audioContext.currentTime);
+    } else {
+        // Calculate volume based on distance (inverse square law approximation)
+        const normalizedDistance = Math.max(0, Math.min(1, (distance - minDistance) / (maxDistance - minDistance)));
+        const volume = (1 - normalizedDistance) * 0.15; // Max volume 0.15
+        
+        soundData.masterGain.gain.setValueAtTime(volume, audioContext.currentTime);
+        
+        // Slight frequency variation based on speed for more realism
+        const speedFactor = 1 + (plane.speed - 1.6) * 0.1;
+        soundData.oscillators.forEach((osc, i) => {
+            const baseFreq = [80, 120, 160][i];
+            osc.frequency.setValueAtTime(baseFreq * speedFactor, audioContext.currentTime);
+        });
+    }
+}
+
+function stopPlaneSound(soundData) {
+    if (!soundData) return;
+    
+    soundData.oscillators.forEach(osc => {
+        try {
+            osc.stop();
+        } catch (e) {
+            // Oscillator might already be stopped
+        }
+    });
+}
+
+function createWindmillSound(windmill) {
+    if (!audioContext) return null;
+    
+    // Create a whooshing/rotating sound for windmill blades
+    const oscillators = [];
+    const gainNodes = [];
+    const masterGain = audioContext.createGain();
+    masterGain.connect(audioContext.destination);
+    masterGain.gain.setValueAtTime(0, audioContext.currentTime);
+    
+    // Low frequency whoosh (blade rotation)
+    const baseFreq = 30; // Low frequency for whooshing sound
+    
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    
+    osc.connect(gain);
+    gain.connect(masterGain);
+    
+    osc.type = 'sawtooth'; // Sawtooth for whooshing effect
+    osc.frequency.setValueAtTime(baseFreq, audioContext.currentTime);
+    
+    // Add slight variation for more realistic sound
+    const variation = (Math.random() - 0.5) * 3;
+    osc.frequency.setValueAtTime(baseFreq + variation, audioContext.currentTime);
+    
+    gain.gain.setValueAtTime(0.08, audioContext.currentTime);
+    
+    osc.start();
+    oscillators.push(osc);
+    gainNodes.push(gain);
+    
+    return {
+        oscillators: oscillators,
+        gainNodes: gainNodes,
+        masterGain: masterGain
+    };
+}
+
+function updateWindmillSound(windmill, soundData) {
+    if (!audioContext || !soundData) return;
+    
+    // Calculate distance from bird to windmill
+    const dx = windmill.x - birdGroup.position.x;
+    const dz = windmill.z - birdGroup.position.z;
+    const distance = Math.sqrt(dx * dx + dz * dz);
+    
+    // Max hearing distance for windmill
+    const maxDistance = 200;
+    const minDistance = 15;
+    
+    if (distance > maxDistance) {
+        // Too far, mute the sound
+        soundData.masterGain.gain.setValueAtTime(0, audioContext.currentTime);
+    } else {
+        // Calculate volume based on distance
+        const normalizedDistance = Math.max(0, Math.min(1, (distance - minDistance) / (maxDistance - minDistance)));
+        const volume = (1 - normalizedDistance) * 0.1; // Max volume 0.1
+        
+        soundData.masterGain.gain.setValueAtTime(volume, audioContext.currentTime);
+        
+        // Slight frequency variation based on rotation speed for more realism
+        const speedFactor = 1 + windmill.rotationSpeed * 10;
+        soundData.oscillators.forEach((osc, i) => {
+            const baseFreq = 30;
+            osc.frequency.setValueAtTime(baseFreq * speedFactor, audioContext.currentTime);
+        });
+    }
+}
+
+function stopWindmillSound(soundData) {
+    if (!soundData) return;
+    
+    soundData.oscillators.forEach(osc => {
+        try {
+            osc.stop();
+        } catch (e) {
+            // Oscillator might already be stopped
+        }
     });
 }
 
@@ -500,6 +690,13 @@ function removeChunk(cx, cz) {
     chunkData.windmills.forEach(w => {
         const idx = windmills.indexOf(w);
         if (idx > -1) windmills.splice(idx, 1);
+        
+        // Clean up windmill sound
+        const soundData = windmillSounds.get(w.mesh);
+        if (soundData) {
+            stopWindmillSound(soundData);
+            windmillSounds.delete(w.mesh);
+        }
     });
     
     chunks.delete(key);
@@ -780,6 +977,14 @@ function createWindmillForChunk(x, z) {
         rotationSpeed: 0.02 + Math.random() * 0.02
     };
     windmills.push(wmData);
+    
+    // Create windmill sound
+    if (audioContext) {
+        const soundData = createWindmillSound(wmData);
+        if (soundData) {
+            windmillSounds.set(group, soundData);
+        }
+    }
     
     return wmData;
 }
@@ -1439,7 +1644,7 @@ function createWindmill(x, z) {
     group.position.set(x, 0, z);
     scene.add(group);
     
-    windmills.push({
+    const windmillObj = {
         mesh: group,
         blades: bladesGroup,
         x: x,
@@ -1447,7 +1652,17 @@ function createWindmill(x, z) {
         height: towerHeight,
         bladeLength: bladeLength,
         rotationSpeed: 0.02 + Math.random() * 0.02
-    });
+    };
+    
+    windmills.push(windmillObj);
+    
+    // Create windmill sound
+    if (audioContext) {
+        const soundData = createWindmillSound(windmillObj);
+        if (soundData) {
+            windmillSounds.set(group, soundData);
+        }
+    }
 }
 
 function createWindmills(roadSpacing) {
@@ -1513,6 +1728,12 @@ function createWindmills(roadSpacing) {
 function updateWindmills() {
     windmills.forEach(wm => {
         wm.blades.rotation.x += wm.rotationSpeed; // Rotate around X axis (facing forward)
+        
+        // Update windmill sound based on distance
+        const soundData = windmillSounds.get(wm.mesh);
+        if (soundData) {
+            updateWindmillSound(wm, soundData);
+        }
     });
 }
 
@@ -1572,14 +1793,24 @@ function createPlane() {
     
     scene.add(group);
     
-    planes.push({
+    const planeObj = {
         mesh: group,
         speed: 1.6 + Math.random() * 0.8, // Speed 1.6-2.4 (2x faster)
         turnRate: (Math.random() - 0.5) * 0.005, // Slight turning
         x: x,
         z: z,
         height: height
-    });
+    };
+    
+    planes.push(planeObj);
+    
+    // Create engine sound for this plane
+    if (audioContext) {
+        const soundData = createPlaneSound(planeObj);
+        if (soundData) {
+            planeSounds.set(group, soundData);
+        }
+    }
 }
 
 function createPlanes() {
@@ -1616,6 +1847,12 @@ function updatePlanes() {
         }
         if (Math.abs(dz) > planeRange) {
             plane.mesh.position.z = birdZ - Math.sign(dz) * (planeRange * 0.6 + Math.random() * planeRange * 0.3);
+        }
+        
+        // Update plane engine sound based on distance
+        const soundData = planeSounds.get(plane.mesh);
+        if (soundData) {
+            updatePlaneSound(plane, soundData);
         }
     });
 }
@@ -1668,6 +1905,10 @@ function updateClouds() {
 }
 
 // --- Game Logic ---
+// Reusable star geometry and material for performance
+let starGeometry = null;
+let starMaterial = null;
+
 function createStars() {
     // Clear existing stars
     stars.forEach(star => scene.remove(star));
@@ -1675,11 +1916,15 @@ function createStars() {
     
     // Create stars based on level (always create enough, but only need to collect level amount)
     const starsToCreate = Math.max(STAR_COUNT, currentLevel * 10);
-    const starGeo = new THREE.OctahedronGeometry(5, 0);
-    const starMat = new THREE.MeshStandardMaterial({ color: 0xFFFF00, emissive: 0xFFFF00, emissiveIntensity: 0.5 });
+    
+    // Reuse geometry and material for better performance
+    if (!starGeometry) {
+        starGeometry = new THREE.OctahedronGeometry(5, 0);
+        starMaterial = new THREE.MeshStandardMaterial({ color: 0xFFFF00, emissive: 0xFFFF00, emissiveIntensity: 0.5 });
+    }
 
     for (let i = 0; i < starsToCreate; i++) {
-        const star = new THREE.Mesh(starGeo, starMat);
+        const star = new THREE.Mesh(starGeometry, starMaterial);
         // Vary star heights: min 5, max 80, with more variety
         const minHeight = 5;
         const maxHeight = 160; // Doubled for higher flight
@@ -1701,7 +1946,7 @@ function createEagles() {
     eagles.forEach(e => scene.remove(e.mesh));
     eagles = [];
     
-    const eagleCount = currentLevel;
+    const eagleCount = currentLevel * 2; // Double the number of eagles
     for (let i = 0; i < eagleCount; i++) {
         const eagleGroup = new THREE.Group();
         
@@ -1855,8 +2100,15 @@ function checkCollisions() {
     const birdY = birdGroup.position.y;
     const birdZ = birdGroup.position.z;
     const birdRadius = 1; // Bird collision radius
+    const maxCollisionDistance = 50; // Only check houses within this distance
     
     for (const house of houses) {
+        // Quick distance check to skip far houses
+        const dx = birdX - house.x;
+        const dz = birdZ - house.z;
+        const distXZ = Math.sqrt(dx * dx + dz * dz);
+        if (distXZ > maxCollisionDistance) continue;
+        
         const halfWidth = house.width / 2 + birdRadius;
         const halfDepth = house.depth / 2 + birdRadius;
         const houseTop = house.height + birdRadius;
@@ -1892,12 +2144,17 @@ function checkCollisions() {
     }
     
     // Trees - check collision with bird (push out)
+    const maxTreeDistance = 30; // Only check trees within this distance
     for (const tree of trees) {
         if (!tree.radius) continue; // Skip old tree format
         
         const dx = birdX - tree.x;
         const dz = birdZ - tree.z;
         const distXZ = Math.sqrt(dx * dx + dz * dz);
+        
+        // Quick distance check to skip far trees
+        if (distXZ > maxTreeDistance) continue;
+        
         const treeRadius = tree.radius + birdRadius;
         
         // Check if bird is within tree trunk/foliage radius and below tree height
@@ -1915,14 +2172,19 @@ function checkCollisions() {
     
     // Cars - check collision with bird (death on contact)
     const carCollisionRadius = 4.5; // Car collision radius (bigger cars)
+    const maxCarDistance = 20; // Only check cars within this distance
     for (const car of cars) {
+        // Quick distance check to skip far cars
         const carX = car.mesh.position.x;
         const carY = car.mesh.position.y + 1.5; // Car center height
         const carZ = car.mesh.position.z;
         
         const dx = birdX - carX;
-        const dy = birdY - carY;
         const dz = birdZ - carZ;
+        const distXZ = Math.sqrt(dx * dx + dz * dz);
+        if (distXZ > maxCarDistance) continue;
+        
+        const dy = birdY - carY;
         const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
         
         if (distance < carCollisionRadius) {
@@ -1932,9 +2194,15 @@ function checkCollisions() {
     }
     
     // Windmills - check collision with bird (death on contact)
+    const maxWindmillDistance = 40; // Only check windmills within this distance
     for (const wm of windmills) {
-        // Check tower collision (cylinder)
-        const towerRadius = 4;
+        // Quick distance check to skip far windmills
+        const dx = birdX - wm.x;
+        const dz = birdZ - wm.z;
+        const distXZ = Math.sqrt(dx * dx + dz * dz);
+        if (distXZ > maxWindmillDistance) continue;
+        // Check tower collision (cylinder) - reduced radius to match actual size
+        const towerRadius = 2.5; // Reduced from 4 to match actual tower radius (1.5-3)
         const dxTower = birdX - wm.x;
         const dzTower = birdZ - wm.z;
         const distToTower = Math.sqrt(dxTower * dxTower + dzTower * dzTower);
@@ -1944,25 +2212,61 @@ function checkCollisions() {
             return;
         }
         
-        // Check blade collision (rotating blades at top of tower)
-        const bladeReach = wm.bladeLength + 5; // Blade length plus some buffer
+        // Check blade collision - only check actual blade positions, not the entire rotation circle
         const hubX = wm.x + 7; // Hub is offset from tower
         const hubY = wm.height;
         const hubZ = wm.z;
         
-        const dxHub = birdX - hubX;
-        const dyHub = birdY - hubY;
-        const dzHub = birdZ - hubZ;
-        const distToHub = Math.sqrt(dxHub * dxHub + dyHub * dyHub + dzHub * dzHub);
+        // Get current blade rotation angle
+        const bladeRotation = wm.blades.rotation.x;
         
-        if (distToHub < bladeReach) {
-            gameOver();
-            return;
+        // Check collision with each of the 3 blades
+        const numBlades = 3;
+        const bladeLength = wm.bladeLength;
+        const bladeWidth = 3; // Blade width perpendicular to length
+        const bladeThickness = 1; // Blade thickness in X direction
+        const birdRadius = 1; // Bird collision radius
+        
+        for (let i = 0; i < numBlades; i++) {
+            // Calculate blade's base rotation (120 degrees apart around X axis)
+            const baseAngle = (i * Math.PI * 2) / numBlades;
+            // Current angle including rotation
+            const currentAngle = baseAngle + bladeRotation;
+            
+            // Blade extends from hub outward in Y-Z plane
+            // Calculate blade direction vector (unit vector in Y-Z plane)
+            const bladeDirY = Math.cos(currentAngle);
+            const bladeDirZ = Math.sin(currentAngle);
+            
+            // Bird position relative to hub
+            const dx = birdX - hubX;
+            const dy = birdY - hubY;
+            const dz = birdZ - hubZ;
+            
+            // Project bird position onto blade direction (distance along blade)
+            const alongBlade = dy * bladeDirY + dz * bladeDirZ;
+            
+            // Only check if bird is somewhere along the blade's length
+            if (alongBlade < 0 || alongBlade > bladeLength) continue;
+            
+            // Distance from bird to blade centerline (perpendicular distance in Y-Z plane)
+            const perpDistSq = (dy - alongBlade * bladeDirY) ** 2 + (dz - alongBlade * bladeDirZ) ** 2;
+            const perpDist = Math.sqrt(perpDistSq);
+            
+            // Check if bird is within blade's width and thickness
+            if (perpDist < (bladeWidth / 2 + birdRadius) && 
+                Math.abs(dx) < (bladeThickness / 2 + birdRadius)) {
+                gameOver();
+                return;
+            }
         }
     }
     
     // Planes - check collision with bird (death on contact)
-    const planeCollisionRadius = 45; // Plane collision radius (4x bigger planes)
+    // Plane dimensions: body radius 6, wingspan 80, length ~68
+    // Use a more accurate collision radius that matches the actual plane size
+    const planeCollisionRadius = 18; // Reduced from 45 to match actual plane dimensions better
+    const maxPlaneDistance = 50; // Only check planes within this distance
     for (const plane of planes) {
         const planeX = plane.mesh.position.x;
         const planeY = plane.mesh.position.y;
@@ -1972,6 +2276,9 @@ function checkCollisions() {
         const dy = birdY - planeY;
         const dz = birdZ - planeZ;
         const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        
+        // Quick distance check to skip far planes
+        if (distance > maxPlaneDistance) continue;
         
         if (distance < planeCollisionRadius) {
             gameOver();
@@ -1984,9 +2291,9 @@ function updateUI() {
     const scoreElement = document.getElementById('score');
     if (scoreElement) {
         if (starsCollected >= currentLevel) {
-            scoreElement.innerHTML = `Level: ${currentLevel}<br>Stars: ${starsCollected} / ${currentLevel}<br><span style="color: #00ff00;">Return to a nest!</span>`;
+            scoreElement.innerHTML = `<span class="level-info">Level: ${currentLevel}</span><span class="stars-info">${starsCollected} / ${currentLevel} stars</span><div class="message" style="color: #00ff00;">Return to a nest!</div>`;
         } else {
-            scoreElement.innerHTML = `Level: ${currentLevel}<br>Stars: ${starsCollected} / ${currentLevel}`;
+            scoreElement.innerHTML = `<span class="level-info">Level: ${currentLevel}</span><span class="stars-info">${starsCollected} / ${currentLevel} stars</span>`;
         }
     }
 }
@@ -2052,11 +2359,11 @@ function levelComplete() {
         updateUI();
         
         if (winElement) {
-            winElement.style.top = '50%'; // Reset to center for next level message
+            winElement.style.top = '15%'; // Same height as level complete sign
             winElement.innerHTML = `<h1>LEVEL ${currentLevel}</h1><p>Collect ${currentLevel} stars!</p>`;
             setTimeout(() => {
                 winElement.classList.add('hidden');
-                winElement.style.top = '50%'; // Ensure it's reset
+                winElement.style.top = '15%'; // Keep at same height
             }, 1500);
         }
     }, 3000); // 3 second camera spin
